@@ -39,7 +39,7 @@ Nomi e terminologia dei comandi come nei documenti di Filippo (GAIN, LOW-MID, KI
 
 ## Evidence on Hand
 
-- Render di riferimento e texture generate con Codex: `public/img/*.jpg`, prompt accanto.
+- Texture generate con Codex: `public/img/*.jpg`. Render di riferimento: `immagini/riferimento.jpg`, fuori dal sito. Prompt in `immagini/prompt/`.
 - Banco DSP: `test/dsp.test.mjs` (37 casi, valori dei documenti di Filippo).
 
 ## Product Principles
