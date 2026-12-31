@@ -2,7 +2,8 @@
 // Prova reale del suono: Chrome headless, pagina vera, audio vero. Niente mock.
 // Legge gli AnalyserNode con un suo calcolo, indipendente da quello della scena, e confronta
 // i valori con la posizione delle membrane nella scena, frame per frame.
-// Uso: node tools/prova-suono.mjs <url> <cartella> [--taratura] [--veleno] [--wav=<file audio di prova>]
+// Uso: node tools/prova-suono.mjs <url> <cartella> [--taratura] [--veleno] [--wav=<file audio di prova>] [--solo=comandi]
+// --solo=comandi: soltanto comandi, file e guasti (tools/prova-comandi.mjs), circa mezzo minuto.
 // PROVA_GL=metal usa la GPU del Mac (60 fps); senza, Chrome disegna in software a circa 5 fps.
 // --veleno: sostituisce alle membrane misurate la vecchia formula, inviluppo vero per un seno
 // inventato. I controlli sulla forma d'onda devono fallire: se passano, la prova non vale.
@@ -12,6 +13,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { provaComandi } from "./prova-comandi.mjs";
 
 const args = process.argv.slice(2);
 const url = args[0] || "http://127.0.0.1:4174/?scena=piena"; // ?scena=piena: il cortile in qualità alta, senza discesa automatica
@@ -24,7 +26,7 @@ fs.mkdirSync(cartella, { recursive: true });
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const attendi = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function apri({ w = 1280, h = 800, calma = false } = {}) {
+async function apri({ w = 1280, h = 800, calma = false, url: indirizzo = url, prima = "" } = {}) {
   const profilo = fs.mkdtempSync(path.join(os.tmpdir(), "prova-chrome-"));
   const porta = 9800 + Math.floor(Math.random() * 150);
   const chrome = spawn(CHROME, [
@@ -65,7 +67,8 @@ async function apri({ w = 1280, h = 800, calma = false } = {}) {
   await cdp("Page.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: w < 600 });
   if (calma) await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await cdp("Page.navigate", { url });
+  if (prima) await cdp("Page.addScriptToEvaluateOnNewDocument", { source: prima });
+  await cdp("Page.navigate", { url: indirizzo });
   await attendi(4000);
   // Clic veri col mouse: la policy di autoplay del browser resta attiva e conta solo un gesto vero.
   const clicca = async (sel) => {
@@ -156,6 +159,18 @@ function controllo(nome, ok, dettaglio) {
   console.log(`${ok ? "PASS" : "FAIL"}  ${nome}  ${dettaglio}`);
 }
 const dati = {};
+function chiudiProva() {
+  fs.writeFileSync(path.join(cartella, "prova.json"), JSON.stringify({ esito, dati }, null, 0));
+  const falliti = esito.filter((e) => !e.ok).length;
+  console.log(`\n${esito.length - falliti}/${esito.length} PASS`);
+  process.exit(falliti ? 1 : 0);
+}
+
+// ---------------- comandi, file e guasti ----------------
+if (args.includes("--solo=comandi")) {
+  await provaComandi(new URL(url).origin, apri, controllo);
+  chiudiProva();
+}
 
 // ---------------- pagina principale ----------------
 const p = await apri();
@@ -326,7 +341,5 @@ controllo("riduzione: la membrana segue ancora il livello", media(calma.map((r) 
 controllo("riduzione: la camera non vola", camera === camera2, camera);
 q.chiudi();
 
-fs.writeFileSync(path.join(cartella, "prova.json"), JSON.stringify({ esito, dati }, null, 0));
-const falliti = esito.filter((e) => !e.ok).length;
-console.log(`\n${esito.length - falliti}/${esito.length} PASS`);
-process.exit(falliti ? 1 : 0);
+await provaComandi(new URL(url).origin, apri, controllo);
+chiudiProva();

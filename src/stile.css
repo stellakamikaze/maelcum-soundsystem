@@ -78,6 +78,7 @@ body[data-scena="leggera"].accesa #scena { opacity: 1; }
 .deck .azioni { display: flex; gap: 4px; }
 .deck button, #trasporto button { background: transparent; border: 1px solid var(--linea); padding: 5px 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .deck button:hover, #trasporto button:hover { border-color: var(--osso-2); }
+.deck button:disabled, #trasporto button:disabled { opacity: 0.4; cursor: default; border-color: var(--linea); }
 .deck svg, #trasporto svg { width: 15px; height: 15px; fill: currentColor; }
 .deck .corsa { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(241, 236, 226, 0.08); }
 .deck .corsa i { display: block; height: 100%; width: 0; background: var(--sodio); }

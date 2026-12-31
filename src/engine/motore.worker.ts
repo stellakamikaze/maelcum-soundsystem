@@ -133,8 +133,16 @@ function avviaDeck(spec: SpecMotore, i: number): void {
       R = m.R;
       trim = m.trim;
       pos = 0;
+      // Una fermata in attesa era per la traccia di prima, che non c'è più: vale subito, così quella nuova
+      // aspetta Play dal primo campione. Un deck svuotato non suona.
+      if (fermata !== null || !L.length) {
+        suona = false;
+        partenza = -1;
+        fermata = null;
+      }
     } else if (m.tipo === "play") {
       if (m.on) {
+        if (!L.length) return; // deck vuoto: niente da suonare
         suona = true;
         partenza = m.daFrame;
         fermata = null;
@@ -357,13 +365,18 @@ self.onmessage = async (ev: MessageEvent<MessaggioMotore>) => {
   if (m.tipo !== "avvia") return;
   ctl = new Int32Array(m.spec.ctl);
   const fs = m.spec.sampleRate;
-  if (m.ruolo === "deck") await caricaProcessori(fs, ["mc-channel", "mc-send", "mc-filtro"]);
-  else if (m.ruolo === "five") await caricaProcessori(fs, ["mc-5way-s", "mc-5way"]);
-  else await caricaProcessori(fs, ["mc-mic", "mc-ret", "mc-master"]);
-  post({ tipo: "pronto", ruolo: m.ruolo, i: m.i });
-  if (m.ruolo === "deck") avviaDeck(m.spec, m.i ?? 0);
-  else if (m.ruolo === "five") avviaFive(m.spec);
-  else avviaFx(m.spec, fs);
+  // Un errore qui dentro è una promessa rifiutata, che la pagina non vede: glielo si dice.
+  try {
+    if (m.ruolo === "deck") await caricaProcessori(fs, ["mc-channel", "mc-send", "mc-filtro"]);
+    else if (m.ruolo === "five") await caricaProcessori(fs, ["mc-5way-s", "mc-5way"]);
+    else await caricaProcessori(fs, ["mc-mic", "mc-ret", "mc-master"]);
+    if (m.ruolo === "deck") avviaDeck(m.spec, m.i ?? 0);
+    else if (m.ruolo === "five") avviaFive(m.spec);
+    else avviaFx(m.spec, fs);
+    post({ tipo: "pronto", ruolo: m.ruolo, i: m.i });
+  } catch (e) {
+    post({ tipo: "errore", testo: e instanceof Error ? e.message : String(e) });
+  }
 };
 
 export type { SpecAnello };

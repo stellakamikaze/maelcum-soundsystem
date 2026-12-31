@@ -91,6 +91,20 @@ canvas.addEventListener("webglcontextrestored", () => {
   scena.richiedi(true);
 });
 
+// Un avviso resta leggibile per qualche secondo: la riga di stato si riscrive a ogni giro dei meter.
+let avviso = "";
+let avvisoFino = 0;
+function avvisa(testo: string): void {
+  avviso = testo;
+  avvisoFino = performance.now() + 8000;
+  $("#stato").textContent = testo;
+}
+
+// Cambiare vista ricarica la pagina: a mixer acceso si perdono file, deck e regolazioni, quindi prima si chiede.
+cambia.addEventListener("click", (ev) => {
+  if (motore && !ev.metaKey && !ev.ctrlKey && !confirm("Cambiare vista ricarica la pagina: la musica si ferma e perdi i file caricati e le regolazioni del mixer. Continuo?")) ev.preventDefault();
+});
+
 // ---------------- suggerimento ----------------
 const sugg = $("#suggerimento");
 function suggerisci(testo: string | null, x: number, y: number): void {
@@ -190,20 +204,33 @@ for (let i = 0; i < 4; i++) {
   });
 }
 
+// Ogni caricamento prende un numero quando parte. Su un deck entra solo se nessuno partito dopo è già arrivato:
+// un file grande che finisce tardi non copre la scelta fatta dopo di lui.
+let partiti = 0;
+const arrivato = [0, 0, 0, 0];
+function prendiDeck(i: number, n: number): boolean {
+  if (n < arrivato[i]) return false;
+  arrivato[i] = n;
+  return true;
+}
+
 async function carica(i: number, f: File): Promise<void> {
   if (!motore) return;
+  const n = ++partiti;
   const d = decks[i];
   d.titolo.textContent = "carico…";
   try {
     const buf = await motore.ctx.decodeAudioData(await f.arrayBuffer());
+    if (!prendiDeck(i, n)) return;
     motore.caricaTraccia(i, buf);
     d.nome = f.name.replace(/\.[^.]+$/, "");
     d.titolo.textContent = d.nome;
     d.titolo.classList.remove("vuoto");
     motore.play([i], true, true);
   } catch {
-    d.titolo.textContent = "file non leggibile";
-    d.tempo.textContent = "prova un wav, mp3 o m4a";
+    // Il deck tiene quello che aveva.
+    if (n > arrivato[i]) d.titolo.textContent = d.nome || "vuoto";
+    avvisa(`${f.name} non si legge: prova un wav, un mp3 o un m4a.`);
   }
 }
 
@@ -278,6 +305,7 @@ function mostraDeck(i: number, nome: string): void {
 async function caricaBase(id: "brano" | "riddim", avanza: (testo: string) => void): Promise<void> {
   const m = motore;
   if (!m) return;
+  const n = ++partiti;
   m.play([0, 1, 2, 3], false);
   let stem: AudioBuffer[] | null = null;
   let nomi = NOMI_STEM;
@@ -290,16 +318,18 @@ async function caricaBase(id: "brano" | "riddim", avanza: (testo: string) => voi
       bpm = BPM_TRACCIA;
       caricata = "brano";
     } catch {
-      $("#stato").textContent = `${TITOLO} non è disponibile: parte il riddim di prova.`;
+      avvisa(`${TITOLO} non è disponibile: c'è il riddim di prova.`);
     }
   }
   stem ??= await creaRiddim(m.ctx.sampleRate);
   m.tempoEco(bpm);
   const comune = Math.max(...stem.map(picco));
-  stem.forEach((b, i) => {
-    m.caricaTraccia(i, b, comune);
+  const liberi = [0, 1, 2, 3].filter((i) => prendiDeck(i, n));
+  m.play(liberi, false); // se nel frattempo è stato premuto Play, la traccia nuova arriva comunque ferma
+  for (const i of liberi) {
+    m.caricaTraccia(i, stem[i], comune);
     mostraDeck(i, nomi[i]);
-  });
+  }
   segnaTraccia(caricata);
 }
 
@@ -314,19 +344,20 @@ async function cambiaTraccia(id: "brano" | "riddim"): Promise<void> {
 async function caricaFile(f: File): Promise<void> {
   const m = motore;
   if (!m) return;
+  const n = ++partiti;
   occupaTracce(true);
   try {
     const buf = await m.ctx.decodeAudioData(await f.arrayBuffer());
-    m.play([0, 1, 2, 3], false);
-    m.caricaTraccia(0, buf);
-    mostraDeck(0, f.name.replace(/\.[^.]+$/, ""));
-    for (let i = 1; i < 4; i++) {
-      m.svuotaDeck(i);
-      mostraDeck(i, "");
+    const liberi = [0, 1, 2, 3].filter((i) => prendiDeck(i, n));
+    m.play(liberi, false);
+    for (const i of liberi) {
+      if (i === 0) m.caricaTraccia(0, buf);
+      else m.svuotaDeck(i);
+      mostraDeck(i, i === 0 ? f.name.replace(/\.[^.]+$/, "") : "");
     }
     segnaTraccia("file");
   } catch {
-    $("#stato").textContent = "File non leggibile: prova un wav, un mp3 o un m4a.";
+    avvisa(`${f.name} non si legge: prova un wav, un mp3 o un m4a.`);
   }
   occupaTracce(false);
 }
@@ -348,12 +379,14 @@ const micBtn = $<HTMLButtonElement>("#mic");
 micBtn.addEventListener("click", async () => {
   if (!motore) return;
   const on = micBtn.getAttribute("aria-pressed") !== "true";
+  micBtn.disabled = true; // finché il browser chiede il permesso un secondo clic non parte
   try {
     await motore.microfono(on);
     micBtn.setAttribute("aria-pressed", String(on));
   } catch {
-    $("#stato").textContent = "Microfono non disponibile: controlla il permesso del browser.";
+    avvisa("Microfono non disponibile: controlla il permesso del browser.");
   }
+  micBtn.disabled = false;
 });
 
 // ---------------- selettori del prototipo ----------------
@@ -442,14 +475,17 @@ accendi.addEventListener("click", async () => {
     const riserva = Number(new URLSearchParams(location.search).get("riserva")) || (TELEFONO ? 12000 : 1024);
     motore = await Motore.crea(riserva);
     (window as unknown as { maelcum: unknown }).maelcum = { motore, mani, camera: scena.camera, renderer: scena.renderer, scena: scena.nome, disegni: scena.disegni, forza: scena.forza, visivi, THREE, torri: scena.torri, vie, nomiVie: NOMI_VIE, meter: mixer.meter, calma };
-    for (const { l, v } of inCoda.splice(0)) manda(l, v);
+    for (const { l, v } of inCoda) manda(l, v);
     for (const s of selettori) if (s.nome !== "5-way") s.applica(s.def);
     await caricaBase((await controlloStem) ? "brano" : "riddim", (testo) => (accendi.textContent = testo));
+    inCoda.length = 0; // solo adesso: un "Riprova" rimanda i comandi al motore nuovo
     $("#avvio").classList.add("via");
     document.body.classList.add("accesa");
     for (const sel of ["#marchio", "#viste", "#barra"]) $(sel).hidden = false;
     scena.dopoAccensione();
   } catch (e) {
+    motore?.chiudi();
+    motore = null;
     accendi.disabled = false;
     accendi.textContent = "Riprova";
     $("#nota-avvio").textContent = e instanceof Error ? e.message : String(e);
@@ -477,6 +513,7 @@ function aggiornaMeter(): void {
     led(`CDJ ${i + 1}|METER`, dbu(d.livello, 0.25));
     const dk = decks[i];
     dk.play.setAttribute("aria-pressed", String(d.suona));
+    dk.play.disabled = d.durata === 0;
     dk.livello.style.transform = `scaleY(${THREE.MathUtils.clamp((dbu(d.livello, 0.25) + 30) / 42, 0, 1)})`;
     if (d.durata > 0) {
       const sr = motore?.ctx.sampleRate ?? 48000;
@@ -495,9 +532,11 @@ function aggiornaMeter(): void {
   if (mixer.led3.get("MIC|LED")?.(m.led)) cambiato = true;
   if (cambiato) scena.richiedi();
   const stato: string[] = avvisoGrafica ? [avvisoGrafica] : [];
+  if (performance.now() < avvisoFino) stato.push(avviso);
   if (m.protezione < 0.97) stato.push(`Protezione per le orecchie: ${(20 * Math.log10(m.protezione)).toFixed(1)} dB`);
   if (m.buchi > 0) stato.push(`Audio a vuoto (${m.buchi} blocchi): la CPU non tiene il passo`);
-  $("#stato").textContent = stato.join(" · ");
+  // Si riscrive solo se cambia: è una regione aria-live, e un lettore di schermo la rileggerebbe a ogni giro.
+  if ($("#stato").textContent !== stato.join(" · ")) $("#stato").textContent = stato.join(" · ");
 }
 
 const orologio = new THREE.Timer();

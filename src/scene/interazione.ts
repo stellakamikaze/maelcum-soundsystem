@@ -108,8 +108,12 @@ export function creaInterazione(o: OpzioniInterazione): Interazione {
     return THREE.MathUtils.clamp(t * 100, 0, 100);
   };
 
-  let trascina: { vis: Visivo; y0: number; v0: number } | null = null;
-  let molla: string | null = null;
+  // Un gesto per dito (o per il mouse): due mani possono tenere due comandi insieme.
+  interface Gesto {
+    trascina?: { vis: Visivo; y0: number; v0: number };
+    molla?: string;
+  }
+  const gesti = new Map<number, Gesto>();
 
   o.dom.addEventListener("pointerdown", (ev) => {
     const c = colpisci(ev);
@@ -120,10 +124,12 @@ export function creaInterazione(o: OpzioniInterazione): Interazione {
     ev.preventDefault();
     o.disattivaOrbita(true);
     o.dom.setPointerCapture(ev.pointerId);
+    const gesto: Gesto = {};
+    gesti.set(ev.pointerId, gesto);
     const v = valori.get(vis.id) ?? 0;
     if (l.forma === "continuo") {
       if (vis.comando.tipo === "fader") imposta(vis.id, lungoFader(vis, ev));
-      trascina = { vis, y0: ev.clientY, v0: valori.get(vis.id) ?? 0 };
+      gesto.trascina = { vis, y0: ev.clientY, v0: valori.get(vis.id) ?? 0 };
     } else if (l.forma === "interruttore") {
       imposta(vis.id, v ? 0 : 1);
     } else {
@@ -137,7 +143,7 @@ export function creaInterazione(o: OpzioniInterazione): Interazione {
           latchKill.set(vis.id, nuovo);
           imposta(vis.id, nuovo);
         } else {
-          molla = vis.id;
+          gesto.molla = vis.id;
           imposta(vis.id, -1);
         }
       } else if (vis.comando.tipo === "levetta" && !vis.comando.tre) {
@@ -151,6 +157,7 @@ export function creaInterazione(o: OpzioniInterazione): Interazione {
   });
 
   o.dom.addEventListener("pointermove", (ev) => {
+    const trascina = gesti.get(ev.pointerId)?.trascina;
     if (trascina) {
       const { vis } = trascina;
       if (vis.comando.tipo === "fader") imposta(vis.id, lungoFader(vis, ev));
@@ -167,16 +174,20 @@ export function creaInterazione(o: OpzioniInterazione): Interazione {
   });
 
   const rilascia = (ev: PointerEvent): void => {
-    if (molla) {
+    const gesto = gesti.get(ev.pointerId);
+    if (!gesto) return;
+    gesti.delete(ev.pointerId);
+    const { molla } = gesto;
+    // Se un altro dito tiene la stessa leva, resta giù.
+    if (molla && ![...gesti.values()].some((g) => g.molla === molla)) {
       imposta(molla, latchKill.get(molla) ?? 0);
       o.suggerisci(descrivi(molla), ev.clientX, ev.clientY);
-      molla = null;
     }
-    trascina = null;
-    o.disattivaOrbita(false);
+    if (!gesti.size) o.disattivaOrbita(false);
   };
   o.dom.addEventListener("pointerup", rilascia);
   o.dom.addEventListener("pointercancel", rilascia);
+  o.dom.addEventListener("lostpointercapture", rilascia);
 
   o.dom.addEventListener("dblclick", (ev) => {
     const c = colpisci(ev as PointerEvent);
@@ -202,5 +213,5 @@ export function creaInterazione(o: OpzioniInterazione): Interazione {
     { passive: false, capture: true },
   );
 
-  return { valori, imposta, occupata: () => trascina !== null || molla !== null };
+  return { valori, imposta, occupata: () => [...gesti.values()].some((g) => g.trascina || g.molla) };
 }
