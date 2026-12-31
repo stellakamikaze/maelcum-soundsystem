@@ -34,7 +34,7 @@ async function apri({ w = 1280, h = 800, calma = false, url: indirizzo = url, pr
     ...(process.env.PROVA_GL ? [`--use-angle=${process.env.PROVA_GL}`] : ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"]), "--ignore-gpu-blocklist", "--no-first-run", "about:blank",
   ], { stdio: "ignore" });
   let ws;
-  for (let i = 0; i < 50 && !ws; i++) {
+  for (let i = 0; i < 150 && !ws; i++) {
     await attendi(200);
     try {
       const lista = await (await fetch(`http://127.0.0.1:${porta}/json`)).json();
@@ -70,6 +70,9 @@ async function apri({ w = 1280, h = 800, calma = false, url: indirizzo = url, pr
   if (prima) await cdp("Page.addScriptToEvaluateOnNewDocument", { source: prima });
   await cdp("Page.navigate", { url: indirizzo });
   await attendi(4000);
+  // Il banner dei cookie copre il tasto Accendi a 1280x800: si rifiuta, come farebbe chi guarda.
+  await valuta("document.querySelector('#cc-main [data-role=necessary]')?.click()");
+  await attendi(600);
   // Clic veri col mouse: la policy di autoplay del browser resta attiva e conta solo un gesto vero.
   const clicca = async (sel) => {
     const q = JSON.parse(await valuta(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }); })()`));
