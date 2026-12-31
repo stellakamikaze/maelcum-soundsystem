@@ -40,3 +40,24 @@ if cmp -s skank-uno.mp3 public/audio/skank.mp3; then
   exit 1
 fi
 echo "PASS  il secondo brano ha chitarra e piano suoi"
+
+# Stesso nome, contenuto nuovo: gli stem si rifanno.
+cp public/audio/drums.mp3 drums-due.mp3
+ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=2000:duration=1" "brano due.wav"
+sh scripts/stem.sh "brano due.wav" >/dev/null
+if cmp -s drums-due.mp3 public/audio/drums.mp3; then
+  echo "FAIL  la versione nuova di un brano riusa gli stem della vecchia"
+  exit 1
+fi
+echo "PASS  la versione nuova di un brano rifà gli stem"
+
+# Stesso brano: gli stem interi si riusano, quelli a metà si rifanno.
+sed -i.bak '2i\
+echo lanciato >> "$(dirname "$0")/lanci"
+' .venv-stem/bin/python
+sh scripts/stem.sh "brano due.wav" >/dev/null
+[ ! -f .venv-stem/bin/lanci ] || { echo "FAIL  lo stesso brano rifà gli stem già pronti"; exit 1; }
+rm -f stem/*/6s/htdemucs_6s/other/piano.wav
+sh scripts/stem.sh "brano due.wav" >/dev/null
+[ -f .venv-stem/bin/lanci ] || { echo "FAIL  una separazione a metà passa per completa"; exit 1; }
+echo "PASS  gli stem interi si riusano, quelli a metà si rifanno"
