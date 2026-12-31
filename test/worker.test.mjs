@@ -2,6 +2,7 @@
 // e il proxy delle registrazioni (/api/r) dietro la password, con tetto in flusso e limite per IP.
 import assert from "node:assert/strict";
 import worker, { cacheDi } from "../worker/index.js";
+import { accessoAmmesso } from "../tools/accesso.mjs";
 
 const asset = (tipo) => async () => new Response("asset", { headers: { "content-type": tipo } });
 const env = { PASSWORD: "segreto-solo-di-test", SEGRETO_COOKIE: "chiave-solo-di-test", ASSETS: { fetch: asset("text/html; charset=utf-8") } };
@@ -72,6 +73,33 @@ const rotto = await worker.fetch(
   env,
 );
 assert.equal(rotto.status, 400);
+
+// Un corpo enorme si smette di leggere al tetto, anche senza content-length: 413.
+const enorme = () => {
+  const stato = { pezzi: 0 };
+  stato.flusso = new ReadableStream({ pull: (c) => (++stato.pezzi > 1000 ? c.close() : c.enqueue(new Uint8Array(10000).fill(97))) });
+  return stato;
+};
+for (const [percorso, headers] of [["/entra", { "content-type": "application/x-www-form-urlencoded" }], ["/diag", { cookie }]]) {
+  const corpo = enorme();
+  const r = await worker.fetch(new Request(`https://esempio.test${percorso}`, { method: "POST", body: corpo.flusso, headers, duplex: "half" }), env);
+  assert.equal(r.status, 413, percorso);
+  assert.ok(corpo.pezzi < 10, `${percorso}: letti ${corpo.pezzi} pezzi`);
+}
+assert.equal((await entra("è".repeat(500))).status, 401, "una password lunga resta una password sbagliata");
+assert.equal((await worker.fetch(new Request("https://esempio.test/diag", { method: "POST", body: '{"tipo":"misura"}', headers: { cookie } }), env)).status, 204);
+
+// La prova visiva (tools/qa.mjs) scrive la password solo sul sito vero o in locale, e solo nel suo modulo.
+const vero = "https://hornsandbricks.stellakamikaze.org/";
+assert.ok(accessoAmmesso(vero, `${vero}entra`));
+assert.ok(accessoAmmesso("http://127.0.0.1:4174/?qualita=minima", "http://127.0.0.1:4174/entra"));
+for (const [pagina, dove] of [
+  ["https://esempio.test/", "https://esempio.test/entra"],
+  ["http://hornsandbricks.stellakamikaze.org/", "http://hornsandbricks.stellakamikaze.org/entra"],
+  ["https://hornsandbricks.stellakamikaze.org.esempio.test/", "https://hornsandbricks.stellakamikaze.org.esempio.test/entra"],
+  [vero, "https://esempio.test/entra"],
+  ["about:blank", "/entra"],
+]) assert.equal(accessoAmmesso(pagina, dove), false, `${pagina} -> ${dove}`);
 
 // Cache per tipo di file.
 assert.equal(cacheDi("/", "text/html; charset=utf-8"), "private, no-store");
