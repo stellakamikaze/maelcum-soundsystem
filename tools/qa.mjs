@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { accessoAmmesso } from "./accesso.mjs";
 
 const args = process.argv.slice(2);
 const url = args[0] || "http://127.0.0.1:4174/";
@@ -93,9 +94,16 @@ if (args.includes("--senza-webgl")) {
 }
 await cdp("Page.navigate", { url });
 await attendi(5000);
-// sito con cancello: la password arriva dalla variabile d'ambiente QA_PASSWORD, mai da argv
+// sito con cancello: la password arriva dalla variabile d'ambiente QA_PASSWORD, mai da argv.
+// Si scrive solo sul sito vero o in locale (tools/accesso.mjs): un indirizzo sbagliato o un rinvio non la riceve.
 if (process.env.QA_PASSWORD && (await valuta("!!document.querySelector('form[action=\"/entra\"]')"))) {
-  await valuta(`(() => { document.querySelector('#password').value = ${JSON.stringify(process.env.QA_PASSWORD)}; document.querySelector('form').submit(); })()`);
+  const [pagina, origine, modulo] = JSON.parse(await valuta("JSON.stringify([location.href, location.origin, document.querySelector('form').action])"));
+  if (!accessoAmmesso(pagina, modulo)) {
+    console.error(`password non scritta: ${origine} non è fra i siti ammessi in tools/accesso.mjs`);
+    chrome.kill();
+    process.exit(2);
+  }
+  await valuta(`(() => { if (location.origin !== ${JSON.stringify(origine)}) return; document.querySelector('#password').value = ${JSON.stringify(process.env.QA_PASSWORD)}; document.querySelector('form').submit(); })()`);
   await attendi(6000);
   console.log("accesso:", await valuta("document.title"));
 }

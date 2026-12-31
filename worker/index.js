@@ -9,10 +9,11 @@
 // Il cookie è "<scadenza>.<HMAC(SEGRETO_COOKIE, scadenza)>" e vale 30 giorni, come dipping-for-goldfish.
 // Binding [[ratelimits]] in wrangler.toml: LIMITE_ENTRA (5 tentativi al minuto per IP) e LIMITE_REGISTRAZIONI (/api/r).
 
-import { sessioniProxy } from "./sessioni-proxy.js";
+import { leggiConTetto, sessioniProxy } from "./sessioni-proxy.js";
 
 const COOKIE = "hb_sessione";
 const DURATA = 30 * 24 * 3600;
+const TETTO_CORPO = 16 * 1024; // byte letti da /entra e /diag: un modulo con la password o una riga di misure
 const enc = new TextEncoder();
 
 async function firma(segreto, testo) {
@@ -115,9 +116,11 @@ export default {
         const { success } = await env.LIMITE_ENTRA.limit({ key: req.headers.get("CF-Connecting-IP") || "sconosciuto" });
         if (!success) return testo(429, "Troppi tentativi. Riprova fra un minuto.\n", { "Retry-After": "60" });
       }
+      const corpo = await leggiConTetto(req.body, TETTO_CORPO);
+      if (!corpo) return testo(413, "Richiesta troppo grande.\n");
       let dati;
       try {
-        dati = await req.formData();
+        dati = await new Response(corpo, { headers: { "Content-Type": req.headers.get("Content-Type") || "" } }).formData();
       } catch {
         return testo(400, "Richiesta non valida.\n");
       }
@@ -142,7 +145,9 @@ export default {
 
     // Diagnosi (?diagnosi nella pagina): le misure finiscono nel log del Worker, lette con `wrangler tail`.
     if (url.pathname === "/diag" && req.method === "POST") {
-      console.log("DIAG", (await req.text()).slice(0, 2000));
+      const corpo = await leggiConTetto(req.body, TETTO_CORPO);
+      if (!corpo) return testo(413, "Richiesta troppo grande.\n");
+      console.log("DIAG", new TextDecoder().decode(corpo).slice(0, 2000));
       return new Response(null, { status: 204, headers: intestazioni(new Headers()) });
     }
 

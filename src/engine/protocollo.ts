@@ -31,6 +31,7 @@ export type MessaggioMotore =
 
 export type MessaggioDalMotore =
   | { tipo: "pronto"; ruolo: Ruolo; i?: number }
+  | { tipo: "errore"; testo: string } // l'avvio non è riuscito: "pronto" non arriva
   | { tipo: "meter"; ruolo: "deck"; i: number; v: number; pos: number; durata: number; suona: boolean }
   | { tipo: "meter"; ruolo: "five"; v: number }
   | {

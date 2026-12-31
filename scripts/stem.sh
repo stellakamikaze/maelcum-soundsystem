@@ -12,15 +12,19 @@
 set -eu
 cd "$(dirname "$0")/.."
 SORGENTE="${1:?serve il file audio}"
+[ -f "$SORGENTE" ] || { echo "non trovo $SORGENTE" >&2; exit 1; }
 NOME=$(basename "${SORGENTE%.*}")
-DEMUCS=".venv-stem/bin/python -m demucs -d cpu -j 4 --shifts 2 --float32 -o stem"
+OPZIONI="-d cpu -j 4 --shifts 2 --float32"
+DEMUCS=".venv-stem/bin/python -m demucs $OPZIONI"
 
-A="stem/htdemucs_ft/$NOME"
-[ -f "$A/other.wav" ] || $DEMUCS -n htdemucs_ft "$SORGENTE"
-# Il file d'ingresso si chiama sempre other.wav: senza una cartella per brano, un brano nuovo
-# troverebbe chitarra e piano di quello prima.
-B="stem/6s/$NOME/htdemucs_6s/other"
-[ -f "$B/guitar.wav" ] || $DEMUCS -o "stem/6s/$NOME" -n htdemucs_6s "$A/other.wav"
+# Le separazioni già fatte si riusano. La cartella porta l'impronta del brano e delle opzioni, non il nome:
+# una versione nuova dello stesso file, o un omonimo, non trova gli stem di un altro.
+CARTELLA="stem/$( { echo "$OPZIONI"; cat "$SORGENTE"; } | shasum -a 256 | cut -c1-16)"
+completa() { c=$1; shift; for s in "$@"; do [ -s "$c/$s.wav" ] || return 1; done; }
+A="$CARTELLA/htdemucs_ft/$NOME"
+completa "$A" drums bass vocals other || $DEMUCS -o "$CARTELLA" -n htdemucs_ft "$SORGENTE"
+B="$CARTELLA/6s/htdemucs_6s/other"
+completa "$B" guitar piano || $DEMUCS -o "$CARTELLA/6s" -n htdemucs_6s "$A/other.wav"
 
 mkdir -p public/audio
 # mp3 <uscita> <ingressi e filtri>: niente copertina né metadati del brano negli stem

@@ -28,6 +28,9 @@ export interface StatoMeter {
   riserva: number; // il punto più basso dell'anello d'uscita nell'ultimo secondo, in frame
 }
 
+// Oltre questo tempo un Worker che non risponde è un guasto: il tasto torna su "Riprova".
+const ATTESA_WORKER = 30000;
+
 export class Motore {
   readonly ctx: AudioContext;
   vie: Vie | null = null;
@@ -46,6 +49,7 @@ export class Motore {
   private anelli: Record<string, SpecAnello> = {};
   private nodo: AudioWorkletNode | null = null;
   private micSorgente: MediaStreamAudioSourceNode | null = null;
+  private micRichiesta = 0; // l'ultima richiesta del microfono: quelle superate spengono il loro flusso
 
   // Frame tenuti pronti nell'anello d'uscita. 1024 (21 ms) sul computer; il telefono ne chiede di più:
   // lì i Worker si fermano a tratti, e una riserva lunga copre la pausa al prezzo di un ritardo sui comandi.
@@ -60,8 +64,23 @@ export class Motore {
     if (!crossOriginIsolated) throw new Error("La pagina non è isolata (COOP/COEP): SharedArrayBuffer non disponibile.");
     const ctx = new AudioContext({ latencyHint: "interactive" });
     const m = new Motore(ctx, Math.max(1024, Math.min(48000, Math.round(riserva))));
-    await m.avvia();
+    try {
+      await m.avvia();
+    } catch (e) {
+      m.chiudi();
+      throw e;
+    }
     return m;
+  }
+
+  // Spegne tutto: Worker, microfono e contesto audio. Un avvio fallito non lascia niente acceso.
+  chiudi(): void {
+    void this.microfono(false);
+    for (const w of this.worker.values()) w.terminate();
+    this.worker.clear();
+    this.nodo?.disconnect();
+    this.nodo = null;
+    void this.ctx.close();
   }
 
   private async avvia(): Promise<void> {
@@ -85,9 +104,16 @@ export class Motore {
       const w = new Worker(new URL("./motore.worker.ts", import.meta.url), { type: "module", name: chiave });
       pronti.push(
         new Promise((ok, ko) => {
-          w.onerror = (e) => ko(new Error(`${chiave}: ${e.message}`));
+          const guasto = (testo: string): void => {
+            clearTimeout(scade);
+            ko(new Error(`Il motore audio non parte (${chiave}: ${testo}). Controlla la rete e riprova.`));
+          };
+          const scade = setTimeout(() => guasto("non risponde"), ATTESA_WORKER);
+          w.onerror = (e) => guasto(e.message || "file non arrivato");
           w.onmessage = (ev: MessageEvent<MessaggioDalMotore>) => {
-            if (ev.data.tipo === "pronto") {
+            if (ev.data.tipo === "errore") guasto(ev.data.testo);
+            else if (ev.data.tipo === "pronto") {
+              clearTimeout(scade);
               w.onmessage = (e2: MessageEvent<MessaggioDalMotore>) => this.ricevi(e2.data);
               ok();
             }
@@ -189,10 +215,16 @@ export class Motore {
 
   async microfono(on: boolean): Promise<void> {
     if (!this.nodo) return;
+    const n = ++this.micRichiesta;
     if (on && !this.micSorgente) {
       const s = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
+      // Mentre il browser chiedeva il permesso è arrivata un'altra richiesta: questo flusso non serve più.
+      if (n !== this.micRichiesta || !this.nodo) {
+        s.getTracks().forEach((t) => t.stop());
+        return;
+      }
       this.micSorgente = this.ctx.createMediaStreamSource(s);
       this.micSorgente.connect(this.nodo);
     } else if (!on && this.micSorgente) {
